@@ -1,0 +1,11 @@
+/data/
+/backups/
+/.venv/
+__pycache__/
+*.py[cod]
+*.db
+*.db-*
+*.sqlite*
+*.csv
+moneyflow-backup*.json
+.env
