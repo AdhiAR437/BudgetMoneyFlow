@@ -96,6 +96,7 @@ async def private_requests(request: Request, call_next):
     if request.client and request.client.host not in {'127.0.0.1', '::1', 'testclient'}:
         return JSONResponse({'detail': 'Local access only'}, status_code=403)
     if request.method not in {'GET', 'HEAD'}:
+        # No login, but reject cross-origin browser writes and simple form posts.
         origin = request.headers.get('origin')
         if (origin and origin != str(request.base_url).rstrip('/')) or request.headers.get('x-moneyflow-local') != '1':
             return JSONResponse({'detail': 'Local application requests only'}, status_code=403)
