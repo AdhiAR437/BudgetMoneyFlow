@@ -35,6 +35,26 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual(self.client.put('/api/state',json=self.state,headers=self.headers).status_code,422)
         self.assertEqual(self.client.get('/api/state').json()['revision'],0)
 
+    def test_opening_balances_round_trip_and_clear(self):
+        self.assertEqual(self.client.get('/api/state').json()['openingBalances'], {})
+        self.state['openingBalances'] = {'2026-11': -100.25, '2026-12': 0}
+        self.assertEqual(self.client.put('/api/state', json=self.state, headers=self.headers).status_code, 200)
+        saved = self.client.get('/api/state').json()
+        self.assertEqual(saved['openingBalances'], self.state['openingBalances'])
+
+        legacy = {key: value for key, value in saved.items() if key != 'openingBalances'}
+        self.assertEqual(self.client.put('/api/state', json=legacy, headers=self.headers).status_code, 200)
+        saved = self.client.get('/api/state').json()
+        self.assertEqual(saved['openingBalances'], self.state['openingBalances'])
+
+        saved['openingBalances'] = {'2026-12': 0.001}
+        self.assertEqual(self.client.put('/api/state', json=saved, headers=self.headers).status_code, 422)
+        self.assertEqual(self.client.get('/api/state').json()['openingBalances'], self.state['openingBalances'])
+
+        saved['openingBalances'] = {}
+        self.assertEqual(self.client.put('/api/state', json=saved, headers=self.headers).status_code, 200)
+        self.assertEqual(self.client.get('/api/state').json()['openingBalances'], {})
+
     def test_cross_origin(self):
         self.assertEqual(self.client.put('/api/state',json=self.state).status_code,403)
         self.assertEqual(self.client.put('/api/state',json=self.state,headers={**self.headers,'Origin':'https://evil.example'}).status_code,403)

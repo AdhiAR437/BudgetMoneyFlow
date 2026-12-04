@@ -33,17 +33,18 @@ def connect():
         month TEXT NOT NULL, type TEXT NOT NULL, amount_paise INTEGER NOT NULL CHECK(amount_paise>=0),
         PRIMARY KEY(month,type));
     CREATE TABLE IF NOT EXISTS metadata (id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS opening_balances (month TEXT PRIMARY KEY, amount_paise INTEGER NOT NULL);
     INSERT OR IGNORE INTO metadata VALUES (1,0);
     ''')
     return con
 
 
-def paise(value, positive=False):
+def paise(value, positive=False, *, minimum=0):
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ValueError('Amount must be numeric')
     try:
         n = Decimal(str(value)) * 100
-        if not n.is_finite() or n != n.to_integral_value() or n > 10**13 or n < int(positive):
+        if not n.is_finite() or n != n.to_integral_value() or n > 10**13 or n < (1 if positive else minimum):
             raise ValueError('Invalid amount; use up to two decimal places')
         return int(n)
     except InvalidOperation as exc:
@@ -88,7 +89,15 @@ def validate(payload):
                 raise ValueError('Unknown budget category')
             if amount is not None:
                 budget.append((month, typ, paise(amount)))
-    return out, budget
+    balances = payload.get('openingBalances', {})
+    if not isinstance(balances, dict):
+        raise ValueError('Invalid opening balances')
+    opening_balances = []
+    for month, amount in balances.items():
+        if not re.fullmatch(r'\d{4}-(0[1-9]|1[0-2])', month):
+            raise ValueError('Invalid opening balance month')
+        opening_balances.append((month, paise(amount, minimum=-(10**13))))
+    return out, budget, opening_balances
 
 
 @app.middleware('http')
@@ -130,7 +139,8 @@ def read_state():
         plans = {}
         for month, typ, amount in con.execute('SELECT month,type,amount_paise FROM budgets'):
             plans.setdefault(month, {})[typ] = amount / 100
-        return {'transactions': rows, 'plans': plans, 'revision': rev}
+        balances = {month: amount / 100 for month, amount in con.execute('SELECT month,amount_paise FROM opening_balances')}
+        return {'transactions': rows, 'plans': plans, 'openingBalances': balances, 'revision': rev}
 
 
 @app.put('/api/state')
@@ -140,7 +150,7 @@ async def write_state(request: Request):
         raise HTTPException(413, 'Ledger too large')
     try:
         payload = json.loads(raw)
-        rows, budget = validate(payload)
+        rows, budget, opening_balances = validate(payload)
         revision = payload.get('revision')
         if type(revision) is not int or revision < 0:
             raise ValueError('Missing revision')
@@ -155,6 +165,9 @@ async def write_state(request: Request):
         con.executemany('INSERT INTO transactions VALUES (?,?,?,?,?,?,?)', rows)
         con.execute('DELETE FROM budgets')
         con.executemany('INSERT INTO budgets VALUES (?,?,?)', budget)
+        if 'openingBalances' in payload:
+            con.execute('DELETE FROM opening_balances')
+            con.executemany('INSERT INTO opening_balances VALUES (?,?)', opening_balances)
         con.execute('UPDATE metadata SET revision=revision+1 WHERE id=1')
     return {'revision': revision + 1}
 
